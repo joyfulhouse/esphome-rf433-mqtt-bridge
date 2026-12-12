@@ -10,6 +10,11 @@ Flashing instructions live in [HARDWARE.md](HARDWARE.md); the MQTT contract is d
 
 ## [Unreleased]
 
+### Fixed
+
+- `tx_bucket_offset_us` now compensates only referenced B0 buckets. Unused entries stay
+  byte-identical and no longer cause spurious floor warnings at non-zero offsets (#24).
+
 ## [1.5.0] - 2026-09-25
 
 Contract stays **v3**. Every wire change below is additive: consumers that read named fields and

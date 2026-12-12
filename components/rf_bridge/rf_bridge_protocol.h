@@ -364,7 +364,18 @@ inline void b0_set_bucket(std::string &frame, size_t index, uint16_t duration_us
     frame[start + nibble] = HEX_DIGITS[(duration_us >> (12U - nibble * 4U)) & 0x0F];
 }
 
-// Subtract a fixed per-bucket microsecond offset from an outbound B0 frame.
+inline uint8_t b0_referenced_buckets(const std::string &frame) {
+  const size_t bucket_count = static_cast<size_t>((hex_nibble(frame[6]) << 4) | hex_nibble(frame[7]));
+  uint8_t referenced = 0;
+  for (size_t index = B0_BUCKET_TABLE_START + bucket_count * 4U; index < frame.size() - 2U; index++) {
+    const size_t bucket = static_cast<size_t>(hex_nibble(frame[index]) & 0x07);
+    if (bucket < bucket_count)
+      referenced = static_cast<uint8_t>(referenced | (1U << bucket));
+  }
+  return referenced;
+}
+
+// Subtract a fixed microsecond offset from referenced buckets of an outbound B0 frame.
 //
 // Sonoff R2 V2.2 boards run the vendored mightymos OB38S003 port, whose B0
 // transmitter holds every bucket LONGER than commanded (upstream
@@ -392,8 +403,8 @@ inline void b0_set_bucket(std::string &frame, size_t index, uint16_t duration_us
 // whenever b0_frame_status says the input is not COMPENSABLE. This rewrite is
 // therefore a byte-for-byte no-op on a default build; note that send_raw still
 // DROPS a MALFORMED frame at every offset, so "unchanged here" is not the same
-// as "transmitted". Only the 4-hex-char bucket
-// table is rewritten, in the same zero-padded uppercase hex the normalizer
+// as "transmitted". Only referenced 4-hex-char bucket entries
+// are rewritten, in the same zero-padded uppercase hex the normalizer
 // produces; the length byte, embedded repeat, data nibbles, and trailer are
 // copied verbatim.
 //
@@ -413,10 +424,12 @@ inline std::string b0_with_bucket_offset(const std::string &frame, uint16_t offs
     *clamped_buckets = 0;
   if (offset_us == 0 || b0_frame_status(frame) != B0FrameStatus::COMPENSABLE)
     return frame;
-  const size_t bucket_count = static_cast<size_t>((hex_nibble(frame[6]) << 4) | hex_nibble(frame[7]));
+  const uint8_t referenced = b0_referenced_buckets(frame);
   std::string output = frame;
   size_t clamped = 0;
-  for (size_t bucket = 0; bucket < bucket_count; bucket++) {
+  for (size_t bucket = 0; bucket < 8U; bucket++) {
+    if ((referenced & (1U << bucket)) == 0)
+      continue;
     const uint32_t duration_us = b0_bucket(frame, bucket);
     const bool clear_of_floor = duration_us >= static_cast<uint32_t>(offset_us) + B0_MIN_BUCKET_US;
     const uint16_t emitted =
@@ -437,10 +450,8 @@ inline std::string b0_with_bucket_offset(const std::string &frame, uint16_t offs
 // unvalidated, and on both coprocessor variants such a bucket is a
 // stuck-carrier hazard (see that constant).
 //
-// This is deliberately NOT "run b0_with_bucket_offset at offset 0": that pass
-// rewrites the WHOLE bucket table through uppercase HEX_DIGITS and floors
-// unreferenced entries too, which would break byte-identity for lowercase
-// input and for legal zero-padded bucket tables. Here only the 4 hex chars of
+// Unlike compensation, this path preserves lowercase input even for referenced
+// buckets if they are already above the floor. Here only the 4 hex chars of
 // each referenced sub-floor bucket are rewritten (uppercase, to
 // B0_MIN_BUCKET_US); the header, data nibbles, trailer, and every
 // unreferenced bucket stay byte-verbatim.
@@ -460,38 +471,22 @@ inline bool b0_floor_referenced_buckets(const std::string &frame, std::string &o
                                         size_t *clamped_buckets = nullptr) {
   if (clamped_buckets != nullptr)
     *clamped_buckets = 0;
-  const size_t body_length = static_cast<size_t>((hex_nibble(frame[4]) << 4) | hex_nibble(frame[5]));
-  const size_t bucket_count = static_cast<size_t>((hex_nibble(frame[6]) << 4) | hex_nibble(frame[7]));
-  const size_t body_end = 6U + body_length * 2U;
-  // A bucket index is 3 bits, so the referenced sub-floor set is a bitmask.
-  // The & 0x07 cap keeps every probed index in 0..7, and the bucket >=
-  // bucket_count skip keeps the probe inside the DECLARED table, so this scan
-  // is safe even when a crafted frame declares more than 8 buckets (possible
-  // here: send_raw bypasses normalize_b0's count check).
-  uint8_t below_floor = 0;
-  for (size_t index = B0_BUCKET_TABLE_START + bucket_count * 4U; index < body_end; index++) {
-    const size_t bucket = static_cast<size_t>(hex_nibble(frame[index]) & 0x07);
-    if (bucket >= bucket_count)
-      continue;
-    if (b0_bucket(frame, bucket) < B0_MIN_BUCKET_US)
-      below_floor = static_cast<uint8_t>(below_floor | (1U << bucket));
-  }
-  if (below_floor == 0)
-    return false;
-  output = frame;
+  const uint8_t referenced = b0_referenced_buckets(frame);
   size_t clamped = 0;
   // Walk the mask's eight possible bits, not 0..bucket_count: the declared
   // count is caller-controlled here, and a count-wide loop would evaluate
   // 1U << bucket into undefined behavior once bucket reaches 32.
   for (size_t bucket = 0; bucket < 8U; bucket++) {
-    if ((below_floor & (1U << bucket)) == 0)
+    if ((referenced & (1U << bucket)) == 0 || b0_bucket(frame, bucket) >= B0_MIN_BUCKET_US)
       continue;
+    if (clamped == 0)
+      output = frame;
     b0_set_bucket(output, bucket, B0_MIN_BUCKET_US);
     clamped++;
   }
   if (clamped_buckets != nullptr)
     *clamped_buckets = clamped;
-  return true;
+  return clamped != 0;
 }
 
 }  // namespace esphome::rf_bridge
