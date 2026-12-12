@@ -10,6 +10,12 @@ Flashing instructions live in [HARDWARE.md](HARDWARE.md); the MQTT contract is d
 
 ## [Unreleased]
 
+### Added
+
+- Command-correlated `tx_summary` status and boot-scoped `/diagnostics` (#26). Contract v3
+  advertises `caps.tx_summary: 1` and `caps.a0_complete: 0`. Counts describe UART handoffs,
+  not confirmation of RF transmission or motor movement.
+
 ### Fixed
 
 - `tx_bucket_offset_us` now compensates only referenced B0 buckets. Unused entries stay

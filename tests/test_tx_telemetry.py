@@ -259,10 +259,13 @@ def test_native_tx_tallies_retention_and_observation_only(tmp_path: Path) -> Non
           assert(reason == "duplicate command_id");
 
           std::vector<TxSummary> published;
-          assert(outage.flush_summaries([&](const TxSummary &summary) {
-                   published.push_back(summary);
-                   return true;
-                 }) == 16);
+          auto publish = [&](const TxSummary &summary) {
+            published.push_back(summary);
+            return true;
+          };
+          assert(outage.flush_summaries(publish, 1) == 1);
+          assert(outage.pending_summary_count() == 15);
+          assert(outage.flush_summaries(publish) == 15);
           assert(published.size() == 16);
           assert(outage.pending_summary_count() == 0);
           const auto immutable = outage.summary_for("burst-0");
@@ -365,6 +368,7 @@ def test_wire_fixture_and_package_pin_stage_1a_contract() -> None:
     info = fixture["info"]
     assert info["topic"] == "rf433/fixture-bridge/info"
     assert info["retain"] is True
+    assert info["payload"]["tx_offset_us"] == 0
     assert type(info["payload"]["caps"]["tx_summary"]) is int
     assert info["payload"]["caps"]["tx_summary"] == 1
     assert type(info["payload"]["caps"]["a0_complete"]) is int
@@ -401,7 +405,8 @@ def test_wire_fixture_and_package_pin_stage_1a_contract() -> None:
     assert 'root["caps"]["a0_complete"] = 0;' in package
     expected_status_publishers = 4
     assert package.count('"rf433/${bridge_id}/status"') >= expected_status_publishers
-    assert 'root["status"] = "tx_summary";' in package
+    assert 'root["status"] = "tx_summary";' in scheduler
+    assert "summary.write_json(root);" in package
     assert '"rf433/${bridge_id}/diagnostics"' in package
     assert "diagnostics_gate.note_published(now_ms);" in package
     assert "sched.record_handoff(*raw, status_ms);" in package

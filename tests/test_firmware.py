@@ -1714,6 +1714,19 @@ int main() {
   assert(summaries[1].payload == terminal_payload);
   assert(portisch_rf_bridge.sent == std::vector<std::string>({frame, frame}));
   assert(rf433::tx_scheduler(35).diagnostics().summarized == summarized_before_replay);
+  mqtt_client.messages.clear();
+  mqtt_client.connected = false;
+  fake_now_ms = 1120;
+  generated_tick();
+  mqtt_client.connected = true;
+  fake_now_ms = 1130;
+  generated_tick();
+  for (const Message &message : mqtt_client.messages)
+    assert(message.topic != "rf433/test-bridge/diagnostics");
+  fake_now_ms = 60110;
+  generated_tick();
+  assert(mqtt_client.messages.back().topic == "rf433/test-bridge/diagnostics");
+  assert(mqtt_client.messages.back().payload.at("summarized") == "1");
   return 0;
 }
 """

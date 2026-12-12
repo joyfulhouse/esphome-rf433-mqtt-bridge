@@ -281,33 +281,7 @@ mqtt:
               return false;
             return id(mqtt_client).publish_json(
                 "rf433/${bridge_id}/status", [=](JsonObject root) {
-                  root["status"] = "tx_summary";
-                  root["command_id"] = summary.command_id;
-                  root["boot"] = summary.boot_id;
-                  root["t"] = summary.timestamp_ms;
-                  root["action_requested"] = static_cast<uint32_t>(summary.action_requested);
-                  root["action_handoffs"] = static_cast<uint32_t>(summary.action_handoffs);
-                  root["action_not_handed_off"] =
-                      static_cast<uint32_t>(summary.action_not_handed_off);
-                  root["trailer_requested"] = static_cast<uint32_t>(summary.trailer_requested);
-                  root["trailer_handoffs"] = static_cast<uint32_t>(summary.trailer_handoffs);
-                  root["trailer_not_handed_off"] =
-                      static_cast<uint32_t>(summary.trailer_not_handed_off);
-                  root["stop_requested"] = static_cast<uint32_t>(summary.stop_requested);
-                  root["stop_handoffs"] = static_cast<uint32_t>(summary.stop_handoffs);
-                  root["stop_not_handed_off"] =
-                      static_cast<uint32_t>(summary.stop_not_handed_off);
-                  if (summary.has_coprocessor_outcomes) {
-                    root["coprocessor_completions"] =
-                        static_cast<uint32_t>(summary.coprocessor_completions);
-                    root["coprocessor_unknown"] =
-                        static_cast<uint32_t>(summary.coprocessor_unknown);
-                  }
-                  root["terminal"] = summary.terminal();
-                  if (summary.truncation() == nullptr)
-                    root["truncation"] = nullptr;
-                  else
-                    root["truncation"] = summary.truncation();
+                  summary.write_json(root);
                 }, 1, false);
           };
           auto reject = [&](const std::string &reason) {
@@ -600,39 +574,13 @@ interval:
           auto send_tx_summary = [&](const rf433::TxSummary &summary) {
             return id(mqtt_client).publish_json(
                 "rf433/${bridge_id}/status", [=](JsonObject root) {
-                  root["status"] = "tx_summary";
-                  root["command_id"] = summary.command_id;
-                  root["boot"] = summary.boot_id;
-                  root["t"] = summary.timestamp_ms;
-                  root["action_requested"] = static_cast<uint32_t>(summary.action_requested);
-                  root["action_handoffs"] = static_cast<uint32_t>(summary.action_handoffs);
-                  root["action_not_handed_off"] =
-                      static_cast<uint32_t>(summary.action_not_handed_off);
-                  root["trailer_requested"] = static_cast<uint32_t>(summary.trailer_requested);
-                  root["trailer_handoffs"] = static_cast<uint32_t>(summary.trailer_handoffs);
-                  root["trailer_not_handed_off"] =
-                      static_cast<uint32_t>(summary.trailer_not_handed_off);
-                  root["stop_requested"] = static_cast<uint32_t>(summary.stop_requested);
-                  root["stop_handoffs"] = static_cast<uint32_t>(summary.stop_handoffs);
-                  root["stop_not_handed_off"] =
-                      static_cast<uint32_t>(summary.stop_not_handed_off);
-                  if (summary.has_coprocessor_outcomes) {
-                    root["coprocessor_completions"] =
-                        static_cast<uint32_t>(summary.coprocessor_completions);
-                    root["coprocessor_unknown"] =
-                        static_cast<uint32_t>(summary.coprocessor_unknown);
-                  }
-                  root["terminal"] = summary.terminal();
-                  if (summary.truncation() == nullptr)
-                    root["truncation"] = nullptr;
-                  else
-                    root["truncation"] = summary.truncation();
+                  summary.write_json(root);
                 }, 1, false);
           };
           if (id(mqtt_client).is_connected()) {
             outbox.flush(send_status);
             if (outbox.empty())
-              sched.flush_summaries(send_tx_summary);
+              sched.flush_summaries(send_tx_summary, 1);
           }
           static uint32_t logged_outbox_drops = 0;
           if (outbox.dropped_count() != logged_outbox_drops) {
@@ -674,7 +622,6 @@ interval:
             // Hold the timer due so the first tick after a reconnect
             // republishes retained info immediately.
             id(next_info_ms) = now_ms;
-            rf433::diagnostics_publish_gate().note_disconnected();
           } else if (static_cast<int32_t>(now_ms - id(next_info_ms)) >= 0 &&
                      id(mqtt_client).publish_json("rf433/${bridge_id}/info", [=](JsonObject root) {
                        root["bridge"] = "${bridge_id}";

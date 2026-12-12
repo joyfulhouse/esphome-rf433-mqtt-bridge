@@ -10,6 +10,7 @@
       "boot": 123,
       "listen": true,
       "hw": "efm8bb1-portisch",
+      "tx_offset_us": 0,
       "v": 3,
       "caps": {
         "tx_summary": 1,

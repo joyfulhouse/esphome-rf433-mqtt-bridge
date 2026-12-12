@@ -132,6 +132,36 @@ struct TxSummary {
     }
     return nullptr;
   }
+
+  template<typename Json> void write_json(Json root) const {
+    root["status"] = "tx_summary";
+    root["command_id"] = this->command_id;
+    root["boot"] = this->boot_id;
+    root["t"] = this->timestamp_ms;
+    root["action_requested"] = static_cast<uint32_t>(this->action_requested);
+    root["action_handoffs"] = static_cast<uint32_t>(this->action_handoffs);
+    root["action_not_handed_off"] =
+        static_cast<uint32_t>(this->action_not_handed_off);
+    root["trailer_requested"] = static_cast<uint32_t>(this->trailer_requested);
+    root["trailer_handoffs"] = static_cast<uint32_t>(this->trailer_handoffs);
+    root["trailer_not_handed_off"] =
+        static_cast<uint32_t>(this->trailer_not_handed_off);
+    root["stop_requested"] = static_cast<uint32_t>(this->stop_requested);
+    root["stop_handoffs"] = static_cast<uint32_t>(this->stop_handoffs);
+    root["stop_not_handed_off"] =
+        static_cast<uint32_t>(this->stop_not_handed_off);
+    if (this->has_coprocessor_outcomes) {
+      root["coprocessor_completions"] =
+          static_cast<uint32_t>(this->coprocessor_completions);
+      root["coprocessor_unknown"] =
+          static_cast<uint32_t>(this->coprocessor_unknown);
+    }
+    root["terminal"] = this->terminal();
+    if (this->truncation() == nullptr)
+      root["truncation"] = nullptr;
+    else
+      root["truncation"] = this->truncation();
+  }
 };
 
 struct BootDiagnostics {
@@ -181,19 +211,18 @@ struct RetainedSummary {
 class DiagnosticsPublishGate {
  public:
   bool due(uint32_t now_ms) const {
-    return this->immediate_ || static_cast<int32_t>(now_ms - this->next_at_ms_) >= 0;
+    return this->immediate_ || now_ms - this->last_publish_ms_ >= DIAGNOSTICS_INTERVAL_MS;
   }
 
   void note_published(uint32_t now_ms) {
     this->immediate_ = false;
-    this->next_at_ms_ = now_ms + DIAGNOSTICS_INTERVAL_MS;
+    this->last_publish_ms_ = now_ms;
   }
 
-  void note_disconnected() { this->immediate_ = true; }
   void reset() { this->immediate_ = true; }
 
  protected:
-  uint32_t next_at_ms_{0};
+  uint32_t last_publish_ms_{0};
   bool immediate_{true};
 };
 
@@ -629,9 +658,9 @@ class TargetScheduler {
     this->commands_.clear();
     this->order_.clear();
     this->flush_stops_.clear();
-    this->recent_ids_ = {};
-    this->telemetry_ = {};
-    this->retained_summaries_ = {};
+    this->recent_ids_.fill(RecentCommand{});
+    this->telemetry_.fill(CommandTelemetry{});
+    this->retained_summaries_.fill(RetainedSummary{});
     this->cursor_ = 0;
     this->recent_cursor_ = 0;
     this->flush_last_ = false;
@@ -672,18 +701,21 @@ class TargetScheduler {
     return this->make_summary_(slot);
   }
 
-  template<typename Publisher> size_t flush_summaries(Publisher &&publish) {
+  template<typename Publisher>
+  size_t flush_summaries(Publisher &&publish, size_t limit = COMMAND_ID_RING_SIZE + MAX_TARGETS) {
     size_t published = 0;
     for (RetainedSummary &record : this->retained_summaries_) {
       if (!record.pending)
         continue;
-      if (!publish(record.summary))
+      if (published >= limit || !publish(record.summary))
         return published;
       record.pending = false;
       published++;
     }
     for (size_t slot = 0; slot < COMMAND_ID_RING_SIZE; slot++) {
       CommandTelemetry &telemetry = this->telemetry_[slot];
+      if (published >= limit)
+        break;
       if (!telemetry.summary_pending)
         continue;
       const TxSummary summary = this->make_summary_(slot);
@@ -1451,25 +1483,13 @@ class TargetScheduler {
       telemetry.truncation = truncation;
   }
 
-  bool has_scheduled_work_(const std::string &command_id) const {
-    for (const auto &item : this->commands_) {
-      if (item.second.command_id == command_id)
-        return true;
-    }
-    for (const FlushStop &entry : this->flush_stops_) {
-      if (entry.command_id == command_id)
-        return true;
-    }
-    return false;
-  }
-
   void try_finalize_(const std::string &command_id, uint32_t timestamp_ms) {
     const size_t slot = this->find_recent_slot_(command_id);
     if (slot == COMMAND_ID_RING_SIZE)
       return;
     CommandTelemetry &telemetry = this->telemetry_[slot];
     if (!telemetry.tally_active || telemetry.has_summary || !telemetry.scheduler_retired ||
-        telemetry.pending_dispatches != 0 || this->has_scheduled_work_(command_id))
+        telemetry.pending_dispatches != 0 || this->is_active_(command_id))
       return;
     telemetry.summary_timestamp_ms = timestamp_ms;
     telemetry.summary_boot_id = this->diagnostics_.boot_id;
