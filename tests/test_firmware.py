@@ -2071,7 +2071,7 @@ def test_native_tx_bucket_offset_rewrites_only_the_bucket_table(tmp_path: Path) 
           assert(b0_with_bucket_offset(frame, 0) == frame);
           assert(b0_with_bucket_offset("AAB005010800000055", 0) == "AAB005010800000055");
 
-          // (b) A non-zero offset subtracts from EVERY bucket and touches nothing
+          // (b) All four buckets here are referenced. Subtract from each and touch nothing
           // else: 5140-73=0x13CB, 620-73=0x0223, 280-73=0x00CF, 5140-73=0x13CB.
           size_t clamped = 99;
           const std::string compensated = b0_with_bucket_offset(frame, offset, &clamped);
@@ -2114,6 +2114,9 @@ def test_native_tx_bucket_offset_rewrites_only_the_bucket_table(tmp_path: Path) 
               {"AAB005010801180055", offset, "AAB005010800CF0055", 0},  // 280 us -> 207 us
               {"AAB005010800DC0055", 120, "AAB005010800640055", 0},     // 220 us -> 100 exactly
               {"AAB005010800000055", 120, "AAB005010800640055", 1},     // 0 us   -> 100 us
+              {"AAB0070208011800010055", offset, "AAB007020800CF00010055", 0},
+              {"AAB007020800ab00019955", offset, "AAB007020800ab00649955", 1},
+              {"AAB0070208011800ff8F55", offset, "AAB007020800CF00ff8F55", 0},
           };
           for (const FloorCase &floor_case : cases) {
             size_t floored_buckets = 99;
@@ -2898,13 +2901,12 @@ int main() {
     assert(warnings_since_reset() == 0);
   }
 
-  // The non-zero-offset path is untouched: 280 - 73 = 207 = 0x00CF, and the
-  // whole table still goes through b0_with_bucket_offset.
+  // A non-zero offset compensates the referenced bucket without warning about padding.
   reset_warnings();
   ProbeBridge compensated;
   compensated.set_tx_bucket_offset_us(73);
-  compensated.send_raw("AAB005010801180055");
-  assert(compensated.serialized() == "AAB005010800CF0055");
+  compensated.send_raw("AAB0070208011800010055");
+  assert(compensated.serialized() == "AAB007020800CF00010055");
   assert(compensated.flush_count() == 1);
   assert(warnings_since_reset() == 0);
 
@@ -2932,6 +2934,16 @@ int main() {
   assert(wide.serialized() == floored_wide);
   assert(wide.flush_count() == 1);
   assert(warnings_since_reset() == 1);
+  reset_warnings();
+  ProbeBridge compensated_wide;
+  compensated_wide.set_tx_bucket_offset_us(73);
+  compensated_wide.send_raw(crafted);
+  assert(compensated_wide.serialized() == floored_wide);
+  assert(compensated_wide.flush_count() == 1);
+  assert(warnings_since_reset() == 1);
+  size_t clamped = 0;
+  assert(esphome::rf_bridge::b0_with_bucket_offset(crafted, 73, &clamped) == floored_wide);
+  assert(clamped == 2);
   return 0;
 }
 """,
