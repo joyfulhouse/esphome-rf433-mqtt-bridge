@@ -24,7 +24,7 @@ BRIDGE_YAML = PROJECT_ROOT / "rf433-mqtt-bridge.yaml"
 
 
 def _without_comments(source: str) -> str:
-    """Strip C++ line and block comments, so a source pin tests code and not prose.
+    """Mask C++ comments and literals, so a source pin tests code and not prose.
 
     One leftmost alternation, never two sequential passes. `re.sub` scans
     leftmost-first BY POSITION; alternation order only breaks ties at the same
@@ -40,9 +40,19 @@ def _without_comments(source: str) -> str:
     survives (a false GREEN -- the escape this pin exists to stop); with a later
     `*/` the orphan pairs with it and swallows the real code in between (a false
     RED on a comment-only edit). URLs in comments are established convention
-    here -- components/mqtt/ already carries them.
+    here -- components/mqtt/ already carries them. Consume literals in the same
+    pass so their contents can neither start comments nor impersonate calls.
+    Match a character literal at a token boundary to leave digit separators alone.
     """
-    return re.sub(r"//[^\n]*|/\*.*?\*/", "", source, flags=re.DOTALL)
+    return re.sub(
+        r"//[^\n]*|/\*.*?\*/"
+        r'|R"(?P<delimiter>[^\s()\\]{0,16})\(.*?\)(?P=delimiter)"'
+        r'|"(?:\\.|[^"\\\n])*"'
+        r"|(?<!\w)(?:u8|[uUL])?'(?:\\.|[^'\\\n])*'",
+        " ",
+        source,
+        flags=re.DOTALL,
+    )
 
 
 def _firmware_lambda(section_start: str, section_end: str) -> str:
@@ -2324,6 +2334,30 @@ def test_native_tx_bucket_offset_leaves_airtime_pacing_untouched(tmp_path: Path)
             ("TODO", "revisit", "trailing block"),
             id="unterminated-open-inside-line-comment",
         ),
+        pytest.param(
+            'const char *url = "https://example.test"; serialized_nibble(value);',
+            ("serialized_nibble(value);",),
+            ("example.test",),
+            id="url-before-call",
+        ),
+        pytest.param(
+            r"""log("quoted \"serialized_nibble(\" /*"); keep_me(); // " */""",
+            ("keep_me();",),
+            ("serialized_nibble(",),
+            id="escaped-quotes-and-comment-markers",
+        ),
+        pytest.param(
+            r"""char quote = '\''; char slash = '\\'; log("serialized_nibble("); keep_me();""",
+            ("keep_me();",),
+            ("serialized_nibble(", "'"),
+            id="escaped-character-literals",
+        ),
+        pytest.param(
+            'log(R"msg("serialized_nibble(" //)msg"); keep_me();',
+            ("keep_me();",),
+            ("serialized_nibble(",),
+            id="raw-string",
+        ),
     ],
 )
 def test_without_comments_strips_prose_without_eating_code(
@@ -2354,9 +2388,9 @@ def test_without_comments_strips_prose_without_eating_code(
         assert fragment not in stripped
 
 
-def test_without_comments_leaves_comment_free_source_untouched() -> None:
-    """No comments in, byte-identical out: the strip never rewrites code."""
-    source = "  const size_t size = codes.length();\n  this->write(serialized_nibble(codes[i]));\n"
+def test_without_comments_leaves_code_untouched() -> None:
+    """No comments or quoted literals in, byte-identical out."""
+    source = "  auto size = 1'000 + serialized_nibble(codes[i]) + 2'000;\n"
     assert _without_comments(source) == source
 
 
