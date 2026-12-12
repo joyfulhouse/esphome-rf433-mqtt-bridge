@@ -64,7 +64,7 @@ class RFBridgeComponent : public uart::UARTDevice, public Component {
   void start_bucket_sniffing();
   void send_raw(const std::string &code);
   // Compile-time OB38S003 transmit compensation, in microseconds subtracted
-  // from every bucket of an outbound B0 frame. 0 (the default) skips the
+  // from each referenced bucket of an outbound B0 frame. 0 (the default) skips the
   // offset rewrite but NOT the bucket floor: send_raw still raises every
   // REFERENCED bucket shorter than B0_MIN_BUCKET_US to 100 us at every offset
   // (unreferenced table entries are never rewritten), and still drops a

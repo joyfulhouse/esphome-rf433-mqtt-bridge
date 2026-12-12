@@ -298,7 +298,7 @@ reason not to do it — they are reasons to do it with your eyes open.
 > 🎛️ **2a. `tx_bucket_offset_us` — opt-in host-side correction, OFF by default.**
 >
 > If freshly captured codes *still* do not move a blind, the package can subtract a fixed number
-> of microseconds from every bucket of every outbound `B0` frame, narrowing the overshoot above.
+> of microseconds from each referenced bucket of an outbound `B0` frame, narrowing the overshoot above.
 >
 > **It cannot cancel the overshoot, and no host-side value can.** A bucket index is referenced as
 > both a *pulse* and a *gap* inside the same frame, and each index carries exactly one 16-bit
@@ -378,15 +378,13 @@ reason not to do it — they are reasons to do it with your eyes open.
 > floored buckets: immediately, then at most once a minute, because the condition is
 > deterministic per frame and would otherwise repeat on every repeat of every dispatch. When the
 > floor engages, the frame goes out no longer encoding the timing it was written with — silent
-> is the one thing that must not happen. At the default offset of `"0"`, unreferenced
-> bucket-table entries are never rewritten, whatever their duration: they never key the
-> transmitter and pass through byte-verbatim. At a non-zero offset the compensation pass rewrites
-> the *whole* bucket table, referenced entries or not — see
-> [#24](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/issues/24). And on a real AOK
+> is the one thing that must not happen. At **every** offset, unreferenced bucket-table entries
+> pass through byte-verbatim and never count toward the warning. They never key the transmitter,
+> so there is no timing error to correct. On a real AOK
 > capture (shortest bucket 280 µs) the compensation floor cannot engage below an offset of 181 µs
 > — which is why the accepted range stops at 120.
 >
-> **Not every transmit is compensated.** This applies to the bucket table of `B0` frames sent
+> **Not every transmit is compensated.** This applies to the referenced buckets of `B0` frames sent
 > through `rf_bridge.send_raw`, which is every transmit this package performs. The two stock
 > transmit actions write to the UART without passing through it, and they are not in the same
 > position as each other:

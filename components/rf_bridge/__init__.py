@@ -54,7 +54,7 @@ CONF_ON_ADVANCED_CODE_RECEIVED = "on_advanced_code_received"
 CONF_ON_BUCKET_RECEIVED = "on_bucket_received"
 CONF_TX_BUCKET_OFFSET_US = "tx_bucket_offset_us"
 
-# Microseconds subtracted from every bucket of an outbound B0 frame to
+# Microseconds subtracted from each referenced bucket of an outbound B0 frame to
 # compensate the OB38S003 port's long transmit timing (upstream
 # mightymos/RF-Bridge-OB38S003#27). Off by default.
 #

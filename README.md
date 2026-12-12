@@ -335,7 +335,7 @@ The additional MQTT surface is:
 - Retained `/info` advertises `boot`, `listen`, and `v` (`3` for this contract), allowing a controller
   to discover which bridges participate without waiting for traffic. It also carries two additive
   inventory fields: `hw`, the RF coprocessor variant tag, and `tx_offset_us`, the microseconds this
-  bridge subtracts from every outbound bucket (`0` on a stock build — see
+  bridge subtracts from each referenced outbound bucket (`0` on a stock build — see
   [HARDWARE.md → caveat 2a](HARDWARE.md#alternate-path--r2-v22-with-the-ob38s003-radio)).
 - Publish `{"action":"disarm","command_id":"move:42"}` to `/cmd` to cancel every future scheduled
   frame for that command. It emits no RF. The bridge acknowledges every valid request, including an

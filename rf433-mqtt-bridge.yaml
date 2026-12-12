@@ -37,7 +37,7 @@ substitutions:
   # OFF by default ("0" skips the offset rewrite; a referenced bucket shorter
   # than 100 us is still floored to 100 us, and a malformed AAB0 frame dropped,
   # at any offset) and for OB38S003 / R2 V2.2
-  # boards ONLY: microseconds subtracted from every bucket of an outbound B0
+  # boards ONLY: microseconds subtracted from each referenced bucket of an outbound B0
   # frame to compensate that firmware's long transmit timing (upstream
   # mightymos/RF-Bridge-OB38S003#27). EFM8BB1 boards run stock Portisch, which
   # already compensates -- a non-zero value there breaks working transmits.
