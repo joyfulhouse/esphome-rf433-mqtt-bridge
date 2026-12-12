@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.test_rx_firmware import _compile_and_run
+from tests._native import compile_and_run
 
 PROJECT_ROOT = Path(__file__).parents[1]
 BRIDGE_YAML = PROJECT_ROOT / "rf433-mqtt-bridge.yaml"
@@ -14,7 +14,7 @@ WIRE_FIXTURE = PROJECT_ROOT / "tests" / "fixtures" / "issue_19_wire_contract.jso
 
 def test_native_tx_tallies_retention_and_observation_only(tmp_path: Path) -> None:
     """Exercise descriptors, conservation, retention, and the safety invariant."""
-    _compile_and_run(
+    compile_and_run(
         tmp_path,
         r"""
         #include <array>
@@ -357,6 +357,11 @@ def test_native_tx_tallies_retention_and_observation_only(tmp_path: Path) -> Non
 def test_wire_fixture_and_package_pin_stage_1a_contract() -> None:
     """Pin the additive payloads, capability levels, and existing status topic."""
     fixture = json.loads(WIRE_FIXTURE.read_text())
+    scheduler = (PROJECT_ROOT / "rf433_scheduler.h").read_text()
+    assert "struct Dispatch" in scheduler
+    assert "DispatchPhase phase" in scheduler
+    assert "uint8_t copy_ordinal" in scheduler
+    assert "record_handoff" in scheduler
     info = fixture["info"]
     assert info["topic"] == "rf433/fixture-bridge/info"
     assert info["retain"] is True
@@ -399,4 +404,5 @@ def test_wire_fixture_and_package_pin_stage_1a_contract() -> None:
     assert 'root["status"] = "tx_summary";' in package
     assert '"rf433/${bridge_id}/diagnostics"' in package
     assert "diagnostics_gate.note_published(now_ms);" in package
-    assert "DIAGNOSTICS_INTERVAL_MS = 60000" in (PROJECT_ROOT / "rf433_scheduler.h").read_text()
+    assert "sched.record_handoff(*raw, status_ms);" in package
+    assert "DIAGNOSTICS_INTERVAL_MS = 60000" in scheduler

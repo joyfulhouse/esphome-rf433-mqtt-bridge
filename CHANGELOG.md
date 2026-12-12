@@ -8,6 +8,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Flashing instructions live in [HARDWARE.md](HARDWARE.md); the MQTT contract is documented in
 [README.md](README.md#mqtt-topic-contract).
 
+## [Unreleased]
+
+## [1.5.0] - 2026-09-25
+
+Contract stays **v3**. Every wire change below is additive: consumers that read named fields and
+ignore unknown statuses are unaffected. zemismart-blinds 0.9.5 was checked against it. At the
+default `tx_bucket_offset_us: "0"`, a well-formed frame whose referenced buckets are all at least
+100 µs transmits byte-identical to 1.4.0.
+
+### Added
+
+- **`completed` TX telemetry on `/status`**
+  ([#17](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/17), part of
+  [zemismart-blinds#22](https://github.com/joyfulhouse/zemismart-blinds/issues/22)): when a
+  normally scheduled command finishes, the bridge emits one non-retained QoS 1
+  `{"status":"completed","command_id":…,"action_repeats_delivered":N,"action_repeats_configured":M}`.
+  It counts ACTION frames handed to the RF coprocessor, not motor acknowledgements. It is
+  best-effort outbox traffic that never evicts or reorders an existing lifecycle status.
+  Displacement and disarm keep their existing events and report no count.
+- **`hardware_variant` inventory tag**
+  ([#12](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/12)): a new substitution,
+  default `efm8bb1-portisch`, published verbatim as `hw` in retained `/info`. It is inventory only
+  and changes no behaviour. The new `examples/bedroom-v22.yaml` covers Sonoff R2 v2.2 boards
+  (OB38S003 running the vendored mightymos firmware,
+  [#13](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/13)).
+- **Opt-in `tx_bucket_offset_us`**
+  ([#15](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/15),
+  [#16](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/16)): microseconds
+  subtracted from every bucket of an outbound B0 frame, to offset the OB38S003 port's long
+  transmit timing (upstream mightymos/RF-Bridge-OB38S003#27). It is for OB38S003 boards only,
+  accepts 0–120, and defaults to 0. Do not combine it with hand-tuned codes. The effective value
+  is published as `tx_offset_us` in retained `/info` so a fleet audit can see which bridges
+  compensate. `send_raw` now cross-checks a B0 frame's declared length and bucket count, and
+  leaves a malformed frame untouched rather than rewriting its data.
+
+### Changed
+
+- **Builds on ESPHome 2026.9.0, which is now the minimum version.** The vendored `mqtt`
+  component is re-vendored from 2026.9.0 with the inbound payload guard re-applied. The 2026.7.3
+  copy called a core helper that 2026.9 removed, so it no longer compiled. CI and the documented
+  compile and flash commands now pin `esphome==2026.9.0`.
+- `secrets.example.yaml` uses a non-zero placeholder API key. ESPHome 2026.9 rejects the
+  all-zeros key at config validation, which failed the example compile.
+- The `rf_bridge` receive fixes are now upstream in ESPHome 2026.9.0 as
+  [esphome/esphome#17683](https://github.com/esphome/esphome/pull/17683). The component stays
+  vendored for its fork-only features. See [components/rf_bridge/README.md](components/rf_bridge/README.md).
+
+### Fixed
+
+- **A timed command keeps all of its ACTION repeats under concurrency**
+  ([#20](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/20), part of
+  [zemismart-blinds#22](https://github.com/joyfulhouse/zemismart-blinds/issues/22)): same-bridge
+  round-robin could let a timed command reach its fail-safe STOP deadline before all of its
+  configured repeats went out. Once a timed command dispatches its first ACTION, it now owns
+  dispatch through its remaining ACTION and TRAILER copies. Untimed peers are delayed, not
+  dropped. Deadlines are never recomputed, and STOP lateness stays bounded by one owner-frame
+  airtime, the same bound as a solo command.
+- **Frames referencing a bucket shorter than 100 µs are rejected at admission and floored in
+  `send_raw`** ([#18](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/issues/18)):
+  `normalize_b0` validated structure, bucket references, and the 2 s airtime ceiling, but had no
+  minimum-duration check, and the only 100 µs floor lived inside the bucket-compensation pass,
+  which does not run at the default `tx_bucket_offset_us` of 0 — so a frame like
+  `AAB005010800010055` (a referenced 1 µs bucket) was admitted and transmitted. On the
+  OB38S003 (mightymos) a referenced 0–9 µs bucket wraps to ~659.5 ms of stuck carrier per
+  occurrence; on the EFM8BB1 (Portisch) 0–64 µs underflows to ~65.5 ms. `/tx` admission now
+  rejects such frames with `"reason":"frame references a bucket shorter than 100 us"`, and
+  `send_raw` (a public action that bypasses admission) floors every *referenced* sub-100 µs
+  bucket to 100 µs at every offset, logging a throttled warning. At the default offset of 0 only
+  referenced buckets are floored: unreferenced bucket-table entries are never rewritten and never
+  reach the air, and frames whose referenced buckets are all ≥ 100 µs transmit byte-identical. At
+  a non-zero offset the compensation pass rewrites the whole bucket table, referenced or not (see
+  [#24](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/issues/24)). No contract-version
+  change.
+
 ## [1.4.0] - 2026-08-02
 
 ### Added
@@ -170,6 +244,10 @@ First public release.
 - Retained `rf433/<bridge>/availability` and `/info` discovery.
 - Vendored, extended `rf_bridge` component adding the B1 receive callback with correct framing.
 
+[Unreleased]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.5.0
+[1.4.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.4.0
+[1.3.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.3.0
 [1.2.2]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.2.2
 [1.2.1]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.2.1
 [1.2.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.2.0

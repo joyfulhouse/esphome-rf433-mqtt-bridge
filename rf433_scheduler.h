@@ -37,6 +37,18 @@ constexpr uint64_t MAX_FRAME_AIRTIME_US = 2000000;
 // comparisons. Invalid substitutions are clamped at construction, before a
 // negative value can survive as a huge unsigned delay.
 constexpr uint32_t MAX_REPEAT_GAP_MS = 60000;
+// Lower bound on the duration of any bucket a data nibble references. Both
+// supported RF coprocessors turn a short REFERENCED bucket into a long stuck
+// carrier: the OB38S003 (vendored mightymos port) decrements its remaining-
+// interval counter before testing it for zero, wrapping 0-9 us to ~659.5 ms,
+// and the EFM8BB1 (Portisch) computes `timeout - 65`, underflowing 0-64 us to
+// ~65.5 ms. 100 us clears both hazard ranges while sitting far below the
+// shortest real AOK bucket (280 us). Duplicated by VALUE from
+// esphome::rf_bridge::B0_MIN_BUCKET_US in components/rf_bridge/
+// rf_bridge_protocol.h: this header is compiled standalone by the native
+// tests with only the repo root on the include path, so it must not include
+// that component header. test_native_min_bucket_admission pins the two equal.
+constexpr uint32_t B0_MIN_BUCKET_US = 100;
 // Reserve no more than four seconds of aggregate physical occupancy for one
 // fail-safe STOP copy per concurrent timed obligation. Together with at most
 // one already in-flight legal frame (~2.14 s including UART and margin), this
@@ -199,6 +211,7 @@ enum class LifecycleKind : uint8_t {
   STARTED,
   DISPLACED,
   DISARMED,
+  COMPLETED,
 };
 
 struct LifecycleEvent {
@@ -208,8 +221,11 @@ struct LifecycleEvent {
   uint32_t age_ms{0};
   uint32_t timestamp_ms{0};
   uint32_t boot_id{0};
+  int action_repeats_delivered{0};
+  int action_repeats_configured{0};
   bool has_age{false};
   bool has_clock{false};
+  bool has_action_repeats{false};
 
   static LifecycleEvent accepted(const std::string &command_id) {
     return make_(LifecycleKind::ACCEPTED, command_id);
@@ -229,6 +245,18 @@ struct LifecycleEvent {
     event.boot_id = boot_id;
     event.has_age = true;
     event.has_clock = true;
+    return event;
+  }
+
+  static LifecycleEvent completed(const std::string &command_id, int action_repeats_delivered,
+                                  int action_repeats_configured) {
+    // Counts-only telemetry is emitted only on normal scheduler completion.
+    // Displacement/disarm removals report their existing lifecycle event, and
+    // completion intentionally carries no clock or age correlation.
+    LifecycleEvent event = make_(LifecycleKind::COMPLETED, command_id);
+    event.action_repeats_delivered = action_repeats_delivered;
+    event.action_repeats_configured = action_repeats_configured;
+    event.has_action_repeats = true;
     return event;
   }
 
@@ -276,6 +304,8 @@ struct LifecycleEvent {
         return "rejected";
       case LifecycleKind::STARTED:
         return "started";
+      case LifecycleKind::COMPLETED:
+        return "completed";
       case LifecycleKind::DISPLACED:
         return "displaced";
       case LifecycleKind::DISARMED:
@@ -294,12 +324,13 @@ struct LifecycleEvent {
 };
 
 // ESPHome's MQTT client retries a failed QoS enqueue only once immediately.
-// Keep lifecycle truth across longer disconnects in a fixed FIFO. Repeated
-// callbacks for the same command transition coalesce in place; transitions
+// Keep lifecycle truth across longer disconnects in a fixed FIFO. COMPLETED
+// telemetry is best-effort and never displaces an existing lifecycle kind.
+// Repeated callbacks for the same command transition coalesce in place; transitions
 // retain lifecycle order per command (accepted before started) even if a
 // broker replay arrives after a later phase was queued. Sustained overload
-// drops the oldest event and increments dropped_count_ instead of growing heap
-// without bound.
+// of existing lifecycle kinds drops the oldest event and increments
+// dropped_count_ instead of growing heap without bound.
 class LifecycleOutbox {
  public:
   static constexpr size_t CAPACITY = 32;
@@ -346,10 +377,22 @@ class LifecycleOutbox {
       }
     }
     if (this->size_ == CAPACITY) {
-      this->pop_front_();
-      this->dropped_count_++;
-      if (insertion > 0)
-        insertion--;
+      if (event.kind == LifecycleKind::COMPLETED)
+        return;
+      const auto completed = std::find_if(
+          this->events_.begin(), this->events_.begin() + this->size_,
+          [](const LifecycleEvent &queued) { return queued.kind == LifecycleKind::COMPLETED; });
+      if (completed != this->events_.begin() + this->size_) {
+        const size_t removed = static_cast<size_t>(std::distance(this->events_.begin(), completed));
+        this->erase_at_(removed);
+        if (insertion > removed)
+          insertion--;
+      } else {
+        this->pop_front_();
+        this->dropped_count_++;
+        if (insertion > 0)
+          insertion--;
+      }
     }
     for (size_t index = this->size_; index > insertion; index--)
       this->events_[index] = std::move(this->events_[index - 1]);
@@ -367,6 +410,8 @@ class LifecycleOutbox {
       case LifecycleKind::DISPLACED:
       case LifecycleKind::DISARMED:
         return 2;
+      case LifecycleKind::COMPLETED:
+        return 3;
     }
     return 0;
   }
@@ -374,7 +419,11 @@ class LifecycleOutbox {
   void pop_front_() {
     if (this->empty())
       return;
-    for (size_t index = 1; index < this->size_; index++)
+    this->erase_at_(0);
+  }
+
+  void erase_at_(size_t removed) {
+    for (size_t index = removed + 1; index < this->size_; index++)
       this->events_[index - 1] = std::move(this->events_[index]);
     this->events_[--this->size_] = LifecycleEvent{};
   }
@@ -478,6 +527,15 @@ inline bool normalize_b0_with_airtime(const std::string &input, std::string &out
     const size_t bucket = static_cast<size_t>(hex_value(output[index]) & 0x07);
     if (bucket >= bucket_count) {
       reason = "frame references an undefined bucket";
+      return false;
+    }
+    // A referenced bucket below B0_MIN_BUCKET_US is a stuck-carrier hazard on
+    // both coprocessor variants (see the constant above). Only REFERENCED
+    // buckets are judged: an unreferenced table entry of any duration is legal
+    // (zero-filled padding in an over-sized table) and never keys the
+    // transmitter.
+    if (bucket_us[bucket] < B0_MIN_BUCKET_US) {
+      reason = "frame references a bucket shorter than 100 us";
       return false;
     }
     airtime_us += bucket_us[bucket];
@@ -937,8 +995,11 @@ class TargetScheduler {
     return 0;
   }
 
-  std::optional<Dispatch> next(uint32_t now_ms, std::string &started_command_id) {
+  std::optional<Dispatch> next(uint32_t now_ms, std::string &started_command_id,
+                               LifecycleEvent *completed_event = nullptr) {
     started_command_id.clear();
+    if (completed_event != nullptr)
+      *completed_event = LifecycleEvent{};
     // Age-based reset applies only to the discretionary user floor. Physical
     // occupancy has its own short, bounded rf_busy_until_ horizon and is never
     // bypassed. Resetting only when the floor is >60s stale preserves spacing
@@ -1003,8 +1064,25 @@ class TargetScheduler {
       if (stop_priority == 0 && this->next_user_at_.has_value() &&
           !due_(now_ms, *this->next_user_at_))
         continue;
-      for (size_t offset = 0; offset < count; offset++) {
-        const size_t index = (this->cursor_ + offset) % count;
+      size_t timed_action_owner = count;
+      if (stop_priority == 0) {
+        for (size_t offset = 0; offset < count; offset++) {
+          const size_t index = (this->cursor_ + offset) % count;
+          const Command &command = this->commands_.at(this->order_[index]);
+          // The policy permits at most one started timed ACTION/TRAILER train;
+          // that sole owner keeps normal dispatch until its train finishes.
+          if (command.started && command.stop_after_ms > 0 &&
+              (command.phase == Phase::ACTION || command.phase == Phase::TRAILER)) {
+            timed_action_owner = index;
+            break;
+          }
+        }
+      }
+      const bool timed_action_owned = stop_priority == 0 && timed_action_owner < count;
+      const size_t candidate_count = timed_action_owned ? 1 : count;
+      for (size_t offset = 0; offset < candidate_count; offset++) {
+        const size_t index =
+            timed_action_owned ? timed_action_owner : (this->cursor_ + offset) % count;
         const std::string target = this->order_[index];
         Command &command = this->commands_.at(target);
         const bool is_stop = command.phase == Phase::STOP;
@@ -1028,6 +1106,8 @@ class TargetScheduler {
             command.deadline_at = now_ms + command.stop_after_ms;
           }
         }
+        if (command.phase == Phase::ACTION)
+          command.action_repeats_delivered++;
         command.remaining--;
         const bool complete = command.remaining == 0 && this->advance_(command);
         if (command.remaining > 0) {
@@ -1038,6 +1118,9 @@ class TargetScheduler {
         this->flush_last_ = false;
         this->cursor_ = (index + 1) % count;
         if (complete) {
+          if (completed_event != nullptr)
+            *completed_event = LifecycleEvent::completed(
+                command.command_id, command.action_repeats_delivered, command.repeats);
           this->mark_retired_(command.command_id, TerminalDisposition::COMPLETED,
                               TruncationReason::NONE, now_ms);
           this->erase_(target);
@@ -1114,6 +1197,7 @@ class TargetScheduler {
     uint32_t stop_airtime_ms{0};
     int repeats{1};
     int remaining{1};
+    int action_repeats_delivered{0};
     uint32_t stop_after_ms{0};
     uint32_t deadline_at{0};
     uint32_t next_at{0};

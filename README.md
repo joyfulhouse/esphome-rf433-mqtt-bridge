@@ -9,6 +9,7 @@ cloud, app, or hub.
 [![Project Maintenance][maintenance-shield]][maintenance]
 [![GitHub Sponsors][sponsors-shield]][sponsors]
 [![Ko-fi][kofi-shield]][kofi]
+[![Built with Omnigent][omnigent-shield]][omnigent]
 
 ---
 
@@ -151,7 +152,7 @@ simply your HA host; a standalone broker works identically.
    `rf433-mqtt-bridge.yaml` loads `components/rf_bridge/` as a local external component. Keep that
    directory intact rather than flattening it. It is vendored from ESPHome 2026.6.5's
    `esphome/components/rf_bridge` and extended with the B1 receive callback used by this package.
-   `components/mqtt/` is a second, separate vendored component (ESPHome 2026.7.3) carrying the
+   `components/mqtt/` is a second, separate vendored component (ESPHome 2026.9.0) carrying the
    inbound payload guard described in [components/mqtt/README.md](components/mqtt/README.md).
 
    <details>
@@ -163,7 +164,7 @@ simply your HA host; a standalone broker works identically.
 
    ```yaml
    external_components:
-     - source: github://joyfulhouse/esphome-rf433-mqtt-bridge@v1.2.2
+     - source: github://joyfulhouse/esphome-rf433-mqtt-bridge@v1.5.0
        components: [rf_bridge]
    ```
 
@@ -172,11 +173,12 @@ simply your HA host; a standalone broker works identically.
 3. Adjust the substitutions (bridge id, area, broker, credentials). Set `default_bridge: "true"`
    on exactly one bridge in your home. Networking is DHCP by default; a commented `manual_ip`
    block in the example shows how to pin a static address.
-4. Validate and flash with the hardware-tested ESPHome release:
+4. Validate and flash with the pinned ESPHome release (2026.9.0 or newer is required: the
+   vendored `mqtt` component tracks that release's core APIs):
 
    ```shell
-   uvx --from "esphome==2026.7.3" esphome compile living-room.yaml
-   uvx --from "esphome==2026.7.3" esphome run living-room.yaml
+   uvx --from "esphome==2026.9.0" esphome compile living-room.yaml
+   uvx --from "esphome==2026.9.0" esphome run living-room.yaml
    ```
 
 First flash of a stock device requires serial (5-pin header beside the power switch, switch slid
@@ -191,7 +193,7 @@ payloads. All topics live under the fixed `rf433/` root.
 | Topic | Direction | Payload |
 |---|---|---|
 | `rf433/<bridge_id>/availability` | bridge → broker (QoS 0, retained) | `online` / `offline` |
-| `rf433/<bridge_id>/info` | bridge → broker (QoS 0, retained) | `{"bridge":"rf433-bridge","area":"living_room","default":false,"boot":2718281828,"listen":false,"v":3}` |
+| `rf433/<bridge_id>/info` | bridge → broker (QoS 0, retained) | `{"bridge":"rf433-bridge","area":"living_room","default":false,"boot":2718281828,"listen":false,"hw":"efm8bb1-portisch","tx_offset_us":0,"v":3}` |
 | `rf433/<bridge_id>/tx` | controller → bridge (QoS 1, non-retained) | JSON transmit command (below) |
 | `rf433/<bridge_id>/status` | bridge → controller (QoS 1, non-retained) | `{"status","command_id"[,"reason"][,"age_ms"][,"t"][,"boot"]}` |
 | `rf433/<bridge_id>/rx` | bridge → broker (QoS 1, non-retained) | `{"frame":"AAB1...55","t":123456,"boot":2718281828}` |
@@ -280,7 +282,10 @@ the same `"reason":"boot_mismatch"` so a controller has exactly one recovery pat
 `/info`, then re-issue with the current boot. The bridge validates JSON shape, bounds, and B0
 structure, but deliberately trusts the authenticated controller for frame semantics: it cannot
 prove that `raw`, `trailer_raw`, and `stop_raw` address the same physical blind or match the
-declared `target`.
+declared `target`. One B0 validity rule is worth knowing by name: a frame whose data nibbles
+reference a bucket shorter than 100 µs is rejected with
+`"reason":"frame references a bucket shorter than 100 us"` (see
+[HARDWARE.md](HARDWARE.md) caveat 2a for the stuck-carrier hazard it prevents).
 
 </details>
 
@@ -327,8 +332,11 @@ The additional MQTT surface is:
   original UART handoff instant. `displaced` carries the same fields anchored on the displacement
   instant (`displacement = t - age_ms`) — except when the terminal state was reached by `disarm`,
   which has no such instant and so omits them.
-- Retained `/info` advertises `boot`, `listen`, and `v` (`2` for this contract), allowing a controller
-  to discover which bridges participate without waiting for traffic.
+- Retained `/info` advertises `boot`, `listen`, and `v` (`3` for this contract), allowing a controller
+  to discover which bridges participate without waiting for traffic. It also carries two additive
+  inventory fields: `hw`, the RF coprocessor variant tag, and `tx_offset_us`, the microseconds this
+  bridge subtracts from every outbound bucket (`0` on a stock build — see
+  [HARDWARE.md → caveat 2a](HARDWARE.md#alternate-path--r2-v22-with-the-ob38s003-radio)).
 - Publish `{"action":"disarm","command_id":"move:42"}` to `/cmd` to cancel every future scheduled
   frame for that command. It emits no RF. The bridge acknowledges every valid request, including an
   already-unknown id, with `{"status":"disarmed","command_id":"move:42","t":123456,"boot":2718281828}`
@@ -430,6 +438,12 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
+<p align="center">
+  <a href="https://github.com/omnigent-ai/omnigent"><img src="https://raw.githubusercontent.com/joyfulhouse/.github/main/assets/badges/built-with-omnigent.svg" alt="Built with Omnigent"></a>
+  <br>
+  <sub>Built with <a href="https://github.com/omnigent-ai/omnigent">Omnigent</a> — the open-source AI agent framework and meta-harness.</sub>
+</p>
+
 [zemismart-blinds]: https://github.com/joyfulhouse/zemismart-blinds
 [mightymos]: https://github.com/mightymos/RF-Bridge-OB38S003
 [license-shield]: https://img.shields.io/github/license/joyfulhouse/esphome-rf433-mqtt-bridge?style=for-the-badge
@@ -441,3 +455,5 @@ MIT — see [LICENSE](LICENSE).
 [sponsors]: https://github.com/sponsors/btli
 [kofi-shield]: https://img.shields.io/badge/Ko--fi-support-FF5E5B.svg?style=for-the-badge&logo=ko-fi&logoColor=white
 [kofi]: https://ko-fi.com/bryanli
+[omnigent-shield]: https://raw.githubusercontent.com/joyfulhouse/.github/main/assets/badges/built-with-omnigent.svg
+[omnigent]: https://github.com/omnigent-ai/omnigent
