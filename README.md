@@ -193,14 +193,15 @@ payloads. All topics live under the fixed `rf433/` root.
 | Topic | Direction | Payload |
 |---|---|---|
 | `rf433/<bridge_id>/availability` | bridge → broker (QoS 0, retained) | `online` / `offline` |
-| `rf433/<bridge_id>/info` | bridge → broker (QoS 0, retained) | `{"bridge":"rf433-bridge","area":"living_room","default":false,"boot":2718281828,"listen":false,"hw":"efm8bb1-portisch","tx_offset_us":0,"v":3}` |
+| `rf433/<bridge_id>/info` | bridge → broker (QoS 0, retained) | `{"bridge":"rf433-bridge","area":"living_room","default":false,"boot":2718281828,"listen":false,"hw":"efm8bb1-portisch","tx_offset_us":0,"v":3,"caps":{"tx_summary":1,"a0_complete":0}}` |
+| `rf433/<bridge_id>/diagnostics` | bridge → broker (QoS 0, retained) | Boot-scoped TX counters; see the [wire fixture](tests/fixtures/issue_19_wire_contract.json) |
 | `rf433/<bridge_id>/tx` | controller → bridge (QoS 1, non-retained) | JSON transmit command (below) |
 | `rf433/<bridge_id>/status` | bridge → controller (QoS 1, non-retained) | `{"status","command_id"[,"reason"][,"age_ms"][,"t"][,"boot"]}` |
 | `rf433/<bridge_id>/rx` | bridge → broker (QoS 1, non-retained) | `{"frame":"AAB1...55","t":123456,"boot":2718281828}` |
 | `rf433/<bridge_id>/cmd` | controller → bridge (QoS 1, non-retained) | bounded sniff/cancel or disarm command (below) |
 
 `status` is one of `accepted`, `rejected` (with `reason`), `started` (first RF dispatch),
-`displaced` (a newer overlapping command replaced this one), or `disarmed`.
+`displaced` (a newer overlapping command replaced this one), `disarmed`, `completed`, or `tx_summary`.
 
 > ⚠️ **Authenticated MQTT is required.** Never grant anonymous access, and apply the least-privilege
 > broker ACL matrix below. `retained tx` publishes are unsupported and dangerous — since v1.4.0 they
@@ -214,8 +215,8 @@ access, and apply this least-privilege broker ACL matrix:
 
 | Principal | May publish | May subscribe |
 |---|---|---|
-| Controller | `rf433/<bridge_id>/tx`, `rf433/<bridge_id>/cmd` | `rf433/<bridge_id>/status`, `rf433/<bridge_id>/rx`, `rf433/<bridge_id>/info`, `rf433/<bridge_id>/availability` |
-| Bridge `<bridge_id>` | its own `status`, `rx`, `info`, and `availability` topics | its own `tx` and `cmd` topics |
+| Controller | `rf433/<bridge_id>/tx`, `rf433/<bridge_id>/cmd` | `rf433/<bridge_id>/status`, `rf433/<bridge_id>/rx`, `rf433/<bridge_id>/info`, `rf433/<bridge_id>/availability`, `rf433/<bridge_id>/diagnostics` |
+| Bridge `<bridge_id>` | its own `status`, `rx`, `info`, `availability`, and `diagnostics` topics | its own `tx` and `cmd` topics |
 
 No bridge principal should be able to publish `/tx` or `/cmd`, and no controller principal should
 be able to publish bridge-originated `status`, `rx`, `info`, or `availability`.
@@ -254,6 +255,24 @@ Failed lifecycle publishes are queued in the bounded outbox and retried on the 5
 FIFO across commands and in lifecycle order within one `command_id`. This keeps a failed or replayed
 `accepted` ahead of its `started`; successfully delivered events are removed and are not republished
 by the outbox.
+
+`completed` remains a best-effort report of `action_repeats_delivered` versus
+`action_repeats_configured` on normal scheduler completion. Contract v3 bridges advertising
+integer `caps.tx_summary: 1` additionally report `tx_summary` on `/status`. Correlate by bridge,
+`boot` and `command_id`; `t` is the terminal bridge timestamp in milliseconds, not the replay time.
+For each of `action`, `trailer` and `stop`, `*_requested` equals `*_handoffs` plus
+`*_not_handed_off`. A handoff counts one synchronous UART write and flush, **not** RF emission,
+motor reception or movement. With `caps.a0_complete: 0` no coprocessor outcomes are available.
+
+`terminal` reports how the command first left the scheduler: `completed`, `displaced` or
+`disarmed` (including an emergency OTA drain). Canceling a displaced command's remaining STOPs
+does not change its terminal disposition. `truncation` records the first interruption (`deadline`,
+`displaced` or `disarmed`) or JSON null: even a completed command can lose repeats to its STOP deadline.
+Summaries wait for owed STOPs and pending UART handoffs. Duplicate `/tx` messages replay cached
+summaries unchanged. The bridge prioritizes lifecycle traffic and can retain 16 pending summaries
+through command-ID ring churn. This is bounded RAM, not durable delivery: evictions, outages or a
+reboot can lose observations. Never retry a command based on missing telemetry. Retained
+`/diagnostics` reports counters for the current boot at most once a minute.
 
 </details>
 

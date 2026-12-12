@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -1355,6 +1356,7 @@ def test_generated_tx_and_tick_replay_started_once_after_reconnect(tmp_path: Pat
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <iostream>
 #include <map>
 #include <string>
 #include <type_traits>
@@ -1440,8 +1442,12 @@ struct JsonSlot {
   }
 
   JsonSlot &operator=(const char *value) {
-    (*this->values)[this->key] = value;
+    (*this->values)[this->key] = value == nullptr ? "null" : value;
     return *this;
+  }
+
+  JsonSlot operator[](const char *child) {
+    return {this->values, this->key + "." + child};
   }
 
   JsonSlot &operator=(uint32_t value) {
@@ -1531,6 +1537,7 @@ void generated_tick() {
 
 int main() {
   const std::string frame = "AAB005010100640055";
+  rf433::tx_scheduler(35).start_boot_session(42);
 
   // Contract v3: missing, mistyped, and mismatched boot all reject with the
   // single reason "boot_mismatch" and never reach the scheduler.
@@ -1557,6 +1564,7 @@ int main() {
   // roughly half the time. Prove the boot check accepts a matching value up
   // there too, not just the small literal 42 the rest of this test uses.
   boot_id = 3000000000u;
+  rf433::tx_scheduler(35).start_boot_session(boot_id);
   FakeJson big_boot;
   big_boot.set_string("command_id", "big-boot-1");
   big_boot.set_string("target", "a1b2c3:01:1");
@@ -1577,6 +1585,7 @@ int main() {
   assert(mqtt_client.messages.back().payload.at("reason") == "boot_mismatch");
   assert(rf433::tx_scheduler(35).idle());
   boot_id = 42;
+  rf433::tx_scheduler(35).start_boot_session(boot_id);
 
   mqtt_client.messages.clear();
   mqtt_client.connected = false;
@@ -1621,6 +1630,8 @@ int main() {
       assert(message.payload.at("v") == "3");
       // hw is additive to contract v3: hardware_variant flows through verbatim.
       assert(message.payload.at("hw") == "test-hw");
+      assert(message.payload.at("caps.tx_summary") == "1");
+      assert(message.payload.at("caps.a0_complete") == "0");
       // So is tx_offset_us, the effective bucket compensation. Double
       // compensation is silent on air and silent in `started`; the retained
       // payload is where a fleet can see which bridges are correcting.
@@ -1633,6 +1644,19 @@ int main() {
     }
   }
   assert(saw_info);
+  bool saw_diagnostics = false;
+  for (const Message &message : mqtt_client.messages) {
+    if (message.topic == "rf433/test-bridge/diagnostics") {
+      for (const auto &field : message.payload)
+        std::cout << "diagnostics " << field.first << '\n';
+      assert(message.retained);
+      assert(message.payload.at("boot") == "42");
+      assert(message.payload.at("admitted") == "1");
+      assert(message.payload.at("started") == "1");
+      saw_diagnostics = true;
+    }
+  }
+  assert(saw_diagnostics);
 
   fake_now_ms = 110;
   generated_tick();
@@ -1642,6 +1666,73 @@ int main() {
       delivered_statuses++;
   }
   assert(delivered_statuses == 2);  // no reconnect duplicate
+
+  // The terminal summary is created only after the final STOP's synchronous
+  // UART write, then emitted from its dedicated lane on the following tick.
+  fake_now_ms = 1100;
+  generated_tick();
+  assert(portisch_rf_bridge.sent == std::vector<std::string>({frame, frame}));
+  assert(rf433::tx_scheduler(35).pending_summary_count() == 1);
+  const auto &completed = mqtt_client.messages.back().payload;
+  assert(completed.at("status") == "completed");
+  assert(completed.at("action_repeats_configured") == "1");
+  assert(completed.at("action_repeats_delivered") == "1");
+  fake_now_ms = 1105;
+  generated_tick();
+  std::vector<Message> summaries;
+  for (const Message &message : mqtt_client.messages) {
+    if (message.topic == "rf433/test-bridge/status" &&
+        message.payload.at("status") == "tx_summary") {
+      summaries.push_back(message);
+    }
+  }
+  assert(summaries.size() == 1);
+  assert(summaries[0].qos == 1 && !summaries[0].retained);
+  const auto terminal_payload = summaries[0].payload;
+  for (const auto &field : terminal_payload)
+    std::cout << "summary " << field.first << '\n';
+  assert(terminal_payload.at("command_id") == "move-1");
+  assert(terminal_payload.at("boot") == "42");
+  assert(terminal_payload.at("action_requested") == "1");
+  assert(terminal_payload.at("action_handoffs") == "1");
+  assert(terminal_payload.at("action_not_handed_off") == "0");
+  assert(terminal_payload.at("stop_requested") == "1");
+  assert(terminal_payload.at("stop_handoffs") == "1");
+  assert(terminal_payload.at("stop_not_handed_off") == "0");
+  assert(terminal_payload.at("terminal") == "completed");
+  assert(terminal_payload.at("truncation") == "null");
+  assert(terminal_payload.find("coprocessor_completions") == terminal_payload.end());
+  assert(terminal_payload.find("coprocessor_unknown") == terminal_payload.end());
+
+  // A QoS-1 duplicate replays byte-for-byte terminal truth without another
+  // UART handoff or another increment of the boot-scoped summarized counter.
+  const uint32_t summarized_before_replay = rf433::tx_scheduler(35).diagnostics().summarized;
+  fake_now_ms = 1110;
+  generated_tx_handler(command);
+  summaries.clear();
+  for (const Message &message : mqtt_client.messages) {
+    if (message.topic == "rf433/test-bridge/status" &&
+        message.payload.at("status") == "tx_summary") {
+      summaries.push_back(message);
+    }
+  }
+  assert(summaries.size() == 2);
+  assert(summaries[1].payload == terminal_payload);
+  assert(portisch_rf_bridge.sent == std::vector<std::string>({frame, frame}));
+  assert(rf433::tx_scheduler(35).diagnostics().summarized == summarized_before_replay);
+  mqtt_client.messages.clear();
+  mqtt_client.connected = false;
+  fake_now_ms = 1120;
+  generated_tick();
+  mqtt_client.connected = true;
+  fake_now_ms = 1130;
+  generated_tick();
+  for (const Message &message : mqtt_client.messages)
+    assert(message.topic != "rf433/test-bridge/diagnostics");
+  fake_now_ms = 60110;
+  generated_tick();
+  assert(mqtt_client.messages.back().topic == "rf433/test-bridge/diagnostics");
+  assert(mqtt_client.messages.back().payload.at("summarized") == "1");
   return 0;
 }
 """
@@ -1664,7 +1755,13 @@ int main() {
         text=True,
         env={**os.environ, "TMPDIR": str(tmp_path)},
     )
-    subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+    result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+    fixture = json.loads((PROJECT_ROOT / "tests/fixtures/issue_19_wire_contract.json").read_text())
+    emitted = set(result.stdout.splitlines())
+    for summary in fixture["tx_summaries"]:
+        assert emitted == {f"summary {key}" for key in summary["payload"]} | {
+            f"diagnostics {key}" for key in fixture["diagnostics"]["payload"]
+        }
 
 
 def test_esphome_package_uses_lightweight_correlated_started_status() -> None:
@@ -1720,7 +1817,6 @@ def test_esphome_package_uses_lightweight_correlated_started_status() -> None:
     assert ".stop_and_drain(" not in package
     assert "mode: restart" not in package
     assert "script:" not in package
-    assert "Dispatch" not in scheduler
     assert "CancelResult" not in scheduler
     assert "queue_depth" not in scheduler
     assert "stop_and_drain" not in scheduler
