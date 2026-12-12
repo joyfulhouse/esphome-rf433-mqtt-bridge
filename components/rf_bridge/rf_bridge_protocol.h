@@ -364,6 +364,8 @@ inline void b0_set_bucket(std::string &frame, size_t index, uint16_t duration_us
     frame[start + nibble] = HEX_DIGITS[(duration_us >> (12U - nibble * 4U)) & 0x0F];
 }
 
+// COMPENSABLE guarantees the table fits and the body ends just before the trailer.
+// Even for tables wider than eight, only three index bits address a bucket.
 inline uint8_t b0_referenced_buckets(const std::string &frame) {
   const size_t bucket_count = static_cast<size_t>((hex_nibble(frame[6]) << 4) | hex_nibble(frame[7]));
   uint8_t referenced = 0;

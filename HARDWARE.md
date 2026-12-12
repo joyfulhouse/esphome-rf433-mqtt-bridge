@@ -384,7 +384,7 @@ reason not to do it — they are reasons to do it with your eyes open.
 > capture (shortest bucket 280 µs) the compensation floor cannot engage below an offset of 181 µs
 > — which is why the accepted range stops at 120.
 >
-> **Not every transmit is compensated.** This applies to the bucket table of `B0` frames sent
+> **Not every transmit is compensated.** This applies to the referenced buckets of `B0` frames sent
 > through `rf_bridge.send_raw`, which is every transmit this package performs. The two stock
 > transmit actions write to the UART without passing through it, and they are not in the same
 > position as each other:

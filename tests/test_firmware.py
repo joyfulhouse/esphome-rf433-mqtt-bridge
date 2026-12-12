@@ -2939,7 +2939,11 @@ int main() {
   compensated_wide.set_tx_bucket_offset_us(73);
   compensated_wide.send_raw(crafted);
   assert(compensated_wide.serialized() == floored_wide);
+  assert(compensated_wide.flush_count() == 1);
   assert(warnings_since_reset() == 1);
+  size_t clamped = 0;
+  assert(esphome::rf_bridge::b0_with_bucket_offset(crafted, 73, &clamped) == floored_wide);
+  assert(clamped == 2);
   return 0;
 }
 """,
