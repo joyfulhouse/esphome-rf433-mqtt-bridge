@@ -1474,12 +1474,12 @@ class TargetScheduler {
   void mark_retired_(const std::string &command_id, TerminalDisposition disposition,
                      TruncationReason truncation, uint32_t) {
     const size_t slot = this->find_recent_slot_(command_id);
-    if (slot == COMMAND_ID_RING_SIZE || this->telemetry_[slot].has_summary)
+    if (slot == COMMAND_ID_RING_SIZE || this->telemetry_[slot].scheduler_retired)
       return;
     CommandTelemetry &telemetry = this->telemetry_[slot];
     telemetry.scheduler_retired = true;
     telemetry.disposition = disposition;
-    if (truncation != TruncationReason::NONE)
+    if (telemetry.truncation == TruncationReason::NONE)
       telemetry.truncation = truncation;
   }
 

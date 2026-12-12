@@ -264,8 +264,10 @@ For each of `action`, `trailer` and `stop`, `*_requested` equals `*_handoffs` pl
 `*_not_handed_off`. A handoff counts one synchronous UART write and flush, **not** RF emission,
 motor reception or movement. With `caps.a0_complete: 0` no coprocessor outcomes are available.
 
-`terminal` is `completed`, `displaced` or `disarmed`. `truncation` is JSON null, `deadline`,
-`displaced` or `disarmed`: even a completed command can lose repeats to its STOP deadline.
+`terminal` reports how the command first left the scheduler: `completed`, `displaced` or
+`disarmed` (including an emergency OTA drain). Canceling a displaced command's remaining STOPs
+does not change its terminal disposition. `truncation` records the first interruption (`deadline`,
+`displaced` or `disarmed`) or JSON null: even a completed command can lose repeats to its STOP deadline.
 Summaries wait for owed STOPs and pending UART handoffs. Duplicate `/tx` messages replay cached
 summaries unchanged. The bridge prioritizes lifecycle traffic and can retain 16 pending summaries
 through command-ID ring churn. This is bounded RAM, not durable delivery: evictions, outages or a

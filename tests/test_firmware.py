@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -1355,6 +1356,7 @@ def test_generated_tx_and_tick_replay_started_once_after_reconnect(tmp_path: Pat
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <iostream>
 #include <map>
 #include <string>
 #include <type_traits>
@@ -1645,6 +1647,8 @@ int main() {
   bool saw_diagnostics = false;
   for (const Message &message : mqtt_client.messages) {
     if (message.topic == "rf433/test-bridge/diagnostics") {
+      for (const auto &field : message.payload)
+        std::cout << "diagnostics " << field.first << '\n';
       assert(message.retained);
       assert(message.payload.at("boot") == "42");
       assert(message.payload.at("admitted") == "1");
@@ -1685,6 +1689,8 @@ int main() {
   assert(summaries.size() == 1);
   assert(summaries[0].qos == 1 && !summaries[0].retained);
   const auto terminal_payload = summaries[0].payload;
+  for (const auto &field : terminal_payload)
+    std::cout << "summary " << field.first << '\n';
   assert(terminal_payload.at("command_id") == "move-1");
   assert(terminal_payload.at("boot") == "42");
   assert(terminal_payload.at("action_requested") == "1");
@@ -1749,7 +1755,13 @@ int main() {
         text=True,
         env={**os.environ, "TMPDIR": str(tmp_path)},
     )
-    subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+    result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+    fixture = json.loads((PROJECT_ROOT / "tests/fixtures/issue_19_wire_contract.json").read_text())
+    emitted = set(result.stdout.splitlines())
+    for summary in fixture["tx_summaries"]:
+        assert emitted == {f"summary {key}" for key in summary["payload"]} | {
+            f"diagnostics {key}" for key in fixture["diagnostics"]["payload"]
+        }
 
 
 def test_esphome_package_uses_lightweight_correlated_started_status() -> None:

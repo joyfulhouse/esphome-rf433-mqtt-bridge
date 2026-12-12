@@ -171,6 +171,14 @@ def test_native_tx_tallies_retention_and_observation_only(tmp_path: Path) -> Non
           assert(displaced_scheduler.schedule("new", "a1b2c3:42:1", "N", "", 1, 0, "", 1,
                                               displaced, reason));
           assert(displaced == std::vector<std::string>({"old"}));
+          TargetScheduler interrupted = displaced_scheduler;
+          interrupted.disarm("old", 2);
+          const auto interrupted_summary = interrupted.summary_for("old");
+          assert(interrupted_summary.has_value());
+          assert(std::string(interrupted_summary->terminal()) == "displaced");
+          assert(std::string(interrupted_summary->truncation()) == "displaced");
+          assert(interrupted_summary->stop_not_handed_off == 3);
+          assert_conserved(*interrupted_summary);
           drain(displaced_scheduler, 1);
           const auto displaced_summary = displaced_scheduler.summary_for("old");
           assert(displaced_summary.has_value());
@@ -180,6 +188,22 @@ def test_native_tx_tallies_retention_and_observation_only(tmp_path: Path) -> Non
           assert(std::string(displaced_summary->terminal()) == "displaced");
           assert(std::string(displaced_summary->truncation()) == "displaced");
           assert_conserved(*displaced_summary);
+
+          TargetScheduler deadline_displaced(0);
+          assert(deadline_displaced.schedule("early", "a1b2c3:42:1", "A", "", 3, 5, "S", 0,
+                                             displaced, reason));
+          for (const uint32_t now_ms : {0U, 5U}) {
+            dispatch = deadline_displaced.next(now_ms, started);
+            assert(dispatch && deadline_displaced.record_handoff(*dispatch, now_ms));
+          }
+          assert(deadline_displaced.schedule("later", "a1b2c3:42:1", "N", "", 1, 0, "", 6,
+                                             displaced, reason));
+          drain(deadline_displaced, 6);
+          const auto early = deadline_displaced.summary_for("early");
+          assert(early.has_value());
+          assert(std::string(early->terminal()) == "displaced");
+          assert(std::string(early->truncation()) == "deadline");
+          assert_conserved(*early);
 
           TargetScheduler disarmed(0);
           disarmed.start_boot_session(204);
