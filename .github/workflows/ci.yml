@@ -10,8 +10,8 @@ jobs:
     name: Native firmware + package contract tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Lint
         run: |
           uv run --locked ruff check .
@@ -23,8 +23,8 @@ jobs:
     name: ESPHome firmware compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Compile example firmware
         # The install instructions place the package, both headers, local
         # component, and per-device YAML in one directory; mirror that layout
