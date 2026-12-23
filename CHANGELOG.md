@@ -10,16 +10,35 @@ Flashing instructions live in [HARDWARE.md](HARDWARE.md); the MQTT contract is d
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
+The MQTT contract stays **v3**, and every wire change is additive.
+
+**Before you upgrade:** if your broker uses the least-privilege ACL from the README, allow each
+bridge to publish `rf433/<bridge_id>/diagnostics` and the controller to read it. Mosquitto drops a
+denied publish, so there only the new topic would be missing. A broker that disconnects clients for
+denied publishes would keep dropping the bridge until you add the rule.
+
 ### Added
 
-- Command-correlated `tx_summary` status and boot-scoped `/diagnostics` (#26). Contract v3
-  advertises `caps.tx_summary: 1` and `caps.a0_complete: 0`. Counts describe UART handoffs,
-  not confirmation of RF transmission or motor movement.
+- **`tx_summary` on `/status`**
+  ([#26](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/26), part of
+  [zemismart-blinds#19](https://github.com/joyfulhouse/zemismart-blinds/issues/19)): once a command
+  has finished, been displaced or been disarmed, the bridge reports how many ACTION, TRAILER and
+  STOP frames were requested, handed to the RF coprocessor, and not handed off, plus what cut the
+  command short. Retained `/info` advertises it as `caps.tx_summary: 1`. The counts describe UART
+  handoffs, not RF emission or motor movement, so `caps.a0_complete` is `0`. zemismart-blinds
+  0.10.0 and newer reads these summaries; older versions ignore them.
+- **Retained `/diagnostics`**
+  ([#26](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/pull/26)): transmit counters for
+  the current boot, published at most once a minute.
 
 ### Fixed
 
-- `tx_bucket_offset_us` now compensates only referenced B0 buckets. Unused entries stay
-  byte-identical and no longer cause spurious floor warnings at non-zero offsets (#24).
+- `tx_bucket_offset_us` now compensates only the buckets a B0 frame references
+  ([#24](https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/issues/24)). Unused entries stay
+  byte-identical and no longer cause false floor warnings. Builds with the default offset of `0`
+  are unaffected.
 
 ## [1.5.0] - 2026-09-25
 
@@ -255,7 +274,8 @@ First public release.
 - Retained `rf433/<bridge>/availability` and `/info` discovery.
 - Vendored, extended `rf_bridge` component adding the B1 receive callback with correct framing.
 
-[Unreleased]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.6.0
 [1.5.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.5.0
 [1.4.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.4.0
 [1.3.0]: https://github.com/joyfulhouse/esphome-rf433-mqtt-bridge/releases/tag/v1.3.0
