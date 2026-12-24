@@ -164,7 +164,7 @@ simply your HA host; a standalone broker works identically.
 
    ```yaml
    external_components:
-     - source: github://joyfulhouse/esphome-rf433-mqtt-bridge@v1.5.0
+     - source: github://joyfulhouse/esphome-rf433-mqtt-bridge@v1.6.0
        components: [rf_bridge]
    ```
 
@@ -219,7 +219,7 @@ access, and apply this least-privilege broker ACL matrix:
 | Bridge `<bridge_id>` | its own `status`, `rx`, `info`, `availability`, and `diagnostics` topics | its own `tx` and `cmd` topics |
 
 No bridge principal should be able to publish `/tx` or `/cmd`, and no controller principal should
-be able to publish bridge-originated `status`, `rx`, `info`, or `availability`.
+be able to publish bridge-originated `status`, `rx`, `info`, `availability`, or `diagnostics`.
 
 Continuous receive is a household activity stream. Keep it opt-in and non-retained, and apply this
 authenticated least-privilege matrix.
